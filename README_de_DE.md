@@ -45,3 +45,4 @@ Reine JavaScript-Mod, keine Kompilierung erforderlich. Im Repository-Stammverzei
 
 ```bash
 zip -r schematic-tidy-1.0.zip mod.hjson scripts assets bundles
+```
