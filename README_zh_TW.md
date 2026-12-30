@@ -2,7 +2,7 @@
 
 ```markdown
 [English](README.md) | [简体中文](README_zh_CN.md) | [**繁體中文**](README_zh_TW.md) | [Deutsch](README_de_DE.md) | [Español](README_es_ES.md) | [Français](README_fr_FR.md) | [日本語](README_ja_JP.md) | [한국어](README_ko_KR.md) | [Русский](README_ru_RU.md)
-
+```
 # Schematic Tidy
 
 輕量客戶端 Mindustry 模組：隱藏重複藍圖、隱藏沒有藍圖的標籤。僅影響顯示，不修改或刪除任何檔案。

@@ -2,7 +2,7 @@
 
 ```markdown
 [English](README.md) | [简体中文](README_zh_CN.md) | [繁體中文](README_zh_TW.md) | [Deutsch](README_de_DE.md) | [Español](README_es_ES.md) | [Français](README_fr_FR.md) | [**日本語**](README_ja_JP.md) | [한국어](README_ko_KR.md) | [Русский](README_ru_RU.md)
-
+```
 # Schematic Tidy
 
 軽量なクライアント専用 Mindustry MOD：重複したスキマティックを非表示にし、スキマティックのないタグを隠します。表示のみを変更し、ファイルの変更や削除は一切行いません。
