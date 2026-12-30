@@ -15,13 +15,14 @@ function tidyLog(msg){
 if(Vars.headless){
     tidyLog("服务端模式：跳过客户端蓝图整理");
 }else{
-    const seenAll = new Seq();       // 所有见过的蓝图（保序），关掉开关后可完整恢复
+    const seenAll = new Seq();       // 所有见过的有效蓝图（保序），关掉开关后可完整恢复
     const seenSet = new ObjectSet(); // 成员判断，O(1)
-    const fpCache = new ObjectMap(); // 蓝图内容指纹缓存
-    let allTags = null;              // 对话框原始 tags Seq（持久化）
-    let filteredTags = null;         // 过滤后的 tags Seq
+    const fpCache = new ObjectMap(); // 蓝图内容指纹缓存（含文件修改时间，用于失效重算）
+    let allTags = null;              // 对话框原始 tags Seq，始终与持久化设置保持同一引用
     let wasShown = false;
     let lastSize = -1;
+    let lastSignature = "";
+    let lastTagCount = -1;
 
     // 在类及其父类中查找字段，兼容 MindustryX 等分支的不同实现
     function findField(cls, name){
@@ -44,9 +45,33 @@ if(Vars.headless){
         }
     }
 
+    // 蓝图是否仍然有效：文件存在，且其所属模组仍已加载
+    function isAlive(s){
+        if(s.file != null && !s.file.exists()) return false;
+        if(s.mod != null){
+            try{
+                const mods = Vars.mods.list();
+                if(!mods.contains(s.mod)) return false;
+            }catch(e){}
+        }
+        return true;
+    }
+
+    // 清理已失效的蓝图对象：文件被删除，或其所属模组已被卸载/禁用
+    function pruneSeen(){
+        for(var i = seenAll.size - 1; i >= 0; i--){
+            var s = seenAll.get(i);
+            if(!isAlive(s)){
+                seenAll.remove(i);
+                seenSet.remove(s);
+                fpCache.remove(s);
+            }
+        }
+    }
+
     // 来源优先级：仓库缓存 > 模组自带 > 本地/Workshop
     function sourceRank(s){
-        if(s.file == null) return 1;
+        if(s.file == null) return s.mod != null ? 2 : 1;
         const p = String(s.file.path()).replace(/\\/g, "/");
         if(p.indexOf("schematic_repo") >= 0) return 3;
         if(p.indexOf("/mods/") >= 0 || p.indexOf("mods/") == 0) return 2;
@@ -54,9 +79,15 @@ if(Vars.headless){
     }
 
     // 用蓝图序列化内容的 MD5 作为指纹（尺寸、方块、配置、标签完全一致才算重复）
+    // 缓存值附带文件修改时间，蓝图被编辑保存后会自动重算
     function fingerprint(s){
+        const mod = s.file != null ? s.file.lastModified() : -1;
+        const key = "" + mod;
         const cached = fpCache.get(s);
-        if(cached != null) return cached;
+        if(cached != null){
+            const idx = cached.indexOf("|");
+            if(idx >= 0 && cached.substring(0, idx) == key) return cached.substring(idx + 1);
+        }
         let fp;
         try{
             const out = new java.io.ByteArrayOutputStream();
@@ -67,20 +98,26 @@ if(Vars.headless){
             fp = "fallback:" + (s.tags != null ? s.tags.get("name") : "") + ":" +
                 s.width + "x" + s.height + ":" + s.tiles.size;
         }
-        fpCache.put(s, fp);
+        fpCache.put(s, key + "|" + fp);
         return fp;
     }
 
-    // 只做显示层整理，不修改任何蓝图文件
+    // 只做显示层整理，不修改任何蓝图文件，也不替换官方 tags 字段的引用
     function tidy(){
         const dialog = Vars.ui.schematics;
         if(dialog == null || Vars.schematics == null) return;
         const all = Vars.schematics.all();
 
+        // 先清掉已经不存在的旧对象，避免关闭去重开关时「诈尸」
+        pruneSeen();
+
         // 收集运行期间新出现的蓝图（包括其他模组刷新后的列表），保证关开关能恢复
-        for(let i = 0; i < all.size; i++){
-            const s = all.get(i);
-            if(seenSet.add(s)) seenAll.add(s);
+        // 跳过已失效对象，避免当前列表里残留的「幽灵蓝图」被重新收录
+        const current = new ObjectSet();
+        for(var i = 0; i < all.size; i++){
+            var s = all.get(i);
+            current.add(s);
+            if(isAlive(s) && seenSet.add(s)) seenAll.add(s);
         }
 
         const hideDup = Core.settings.getBool(PREF_HIDE_DUP, true);
@@ -90,11 +127,15 @@ if(Vars.headless){
         if(hideDup){
             const used = new ObjectSet();
             // 按来源优先级从高到低去重，保证 仓库 > 模组 > 本地
-            for(let rank = 3; rank >= 1; rank--){
-                for(let i = 0; i < seenAll.size; i++){
-                    const s = seenAll.get(i);
-                    if(sourceRank(s) != rank) continue;
-                    if(used.add(fingerprint(s))) keep.add(s);
+            // 同一优先级内优先保留当前列表中的蓝图，避免历史对象抢占新蓝图
+            for(var rank = 3; rank >= 1; rank--){
+                for(var pass = 0; pass < 2; pass++){
+                    for(var i = 0; i < seenAll.size; i++){
+                        var s = seenAll.get(i);
+                        if(sourceRank(s) != rank) continue;
+                        if((pass == 0) != current.contains(s)) continue;
+                        if(used.add(fingerprint(s))) keep.add(s);
+                    }
                 }
             }
         }else{
@@ -104,51 +145,75 @@ if(Vars.headless){
         all.clear();
         all.addAll(keep);
 
-        // 同步标签栏：隐藏没有任何可见蓝图的标签，原始标签列表保存在 allTags 中
+        // 同步标签栏：只在渲染标签按钮的瞬间使用过滤列表，随后立刻还原官方 tags 字段
+        // 这样官方 checkTags / tagsChanged / putJson 始终读写完整标签，不会丢失空标签
         try{
             const tagsField = findField(dialog.getClass(), "tags");
             if(tagsField != null){
                 tagsField.setAccessible(true);
                 if(allTags == null) allTags = tagsField.get(dialog);
                 if(allTags != null){
-                    const usedTags = new ObjectSet();
-                    for(let i = 0; i < all.size; i++){
-                        const labels = all.get(i).labels;
-                        for(let j = 0; j < labels.size; j++) usedTags.add(labels.get(j));
-                    }
-                    if(hideEmpty){
-                        if(filteredTags == null) filteredTags = new Seq();
-                        filteredTags.clear();
-                        const added = new ObjectSet();
-                        for(let i = 0; i < allTags.size; i++){
-                            const tag = allTags.get(i);
-                            if(usedTags.contains(tag) && added.add(tag)) filteredTags.add(tag);
-                        }
-                        for(let i = 0; i < all.size; i++){
-                            const labels = all.get(i).labels;
-                            for(let j = 0; j < labels.size; j++){
-                                if(added.add(labels.get(j))) filteredTags.add(labels.get(j));
-                            }
-                        }
-                        tagsField.set(dialog, filteredTags);
-                    }else{
-                        if(filteredTags != null){
-                            for(let i = 0; i < filteredTags.size; i++){
-                                if(!allTags.contains(filteredTags.get(i))) allTags.add(filteredTags.get(i));
-                            }
-                        }
-                        tagsField.set(dialog, allTags);
-                    }
                     const rebuildTags = getRunnableField(dialog, "rebuildTags");
-                    if(rebuildTags != null) rebuildTags.run();
                     const rebuildPane = getRunnableField(dialog, "rebuildPane");
+                    let visible = allTags;
+
+                    if(hideEmpty){
+                        const usedTags = new ObjectSet();
+                        for(var i = 0; i < all.size; i++){
+                            var labels = all.get(i).labels;
+                            for(var j = 0; j < labels.size; j++) usedTags.add(labels.get(j));
+                        }
+                        visible = new Seq();
+                        const added = new ObjectSet();
+                        for(var i = 0; i < allTags.size; i++){
+                            var tag = allTags.get(i);
+                            if(usedTags.contains(tag) && added.add(tag)) visible.add(tag);
+                        }
+                        for(var i = 0; i < all.size; i++){
+                            var labels = all.get(i).labels;
+                            for(var j = 0; j < labels.size; j++){
+                                if(added.add(labels.get(j))) visible.add(labels.get(j));
+                            }
+                        }
+                        // 移除已经看不见的选中标签，避免出现「隐形筛选」
+                        const selField = findField(dialog.getClass(), "selectedTags");
+                        if(selField != null){
+                            selField.setAccessible(true);
+                            const selected = selField.get(dialog);
+                            if(selected != null){
+                                for(var i = selected.size - 1; i >= 0; i--){
+                                    if(!added.contains(selected.get(i))) selected.remove(i);
+                                }
+                            }
+                        }
+                        tagsField.set(dialog, visible);
+                    }
+
+                    if(rebuildTags != null) rebuildTags.run();
+                    // 关键：立刻还原原始 tags 引用，绝不把过滤后的子集交给官方持久化
+                    if(hideEmpty) tagsField.set(dialog, allTags);
                     if(rebuildPane != null) rebuildPane.run();
+                    lastTagCount = allTags.size;
                 }
             }
         }catch(e){
+            // 异常时也尽量还原 tags 字段，防止过滤态残留
+            try{
+                const tagsField = findField(dialog.getClass(), "tags");
+                if(tagsField != null && allTags != null) tagsField.set(dialog, allTags);
+            }catch(ignore){}
             tidyLog("刷新蓝图标签失败(不影响蓝图显示): " + e);
         }
         tidyLog("整理完成：显示 " + all.size + " 个蓝图（去重=" + hideDup + "，隐藏空标签=" + hideEmpty + "）");
+    }
+
+    // 数量 + 首尾蓝图名，用于检测其他模组「等量替换」了蓝图列表
+    function listSignature(){
+        const all = Vars.schematics != null ? Vars.schematics.all() : null;
+        if(all == null) return "";
+        const first = all.size > 0 ? all.get(0).name() : "";
+        const last = all.size > 1 ? all.get(all.size - 1).name() : "";
+        return all.size + "|" + first + "|" + last;
     }
 
     Events.on(ClientLoadEvent, () => {
@@ -181,12 +246,19 @@ if(Vars.headless){
                     const dialog = Vars.ui.schematics;
                     const shown = dialog != null && dialog.isShown();
                     const size = Vars.schematics != null ? Vars.schematics.all().size : -1;
-                    if(shown && (!wasShown || size != lastSize)){
+                    const sig = listSignature();
+                    if(shown && (!wasShown || size != lastSize || sig != lastSignature)){
+                        Core.app.post(function(){ tidy(); });
+                    }else if(shown && allTags != null && allTags.size != lastTagCount){
+                        // 官方在标签编辑后改了 tags（如 checkTags / addTag），补刷一次标签栏
                         Core.app.post(function(){ tidy(); });
                     }
                     wasShown = shown;
                     lastSize = size;
-                }catch(e){}
+                    lastSignature = sig;
+                }catch(e){
+                    tidyLog("巡检异常: " + e);
+                }
             }
         }, 0.25);
     });
