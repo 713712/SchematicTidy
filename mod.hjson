@@ -1,0 +1,7 @@
+displayName: "Schematic Tidy"
+name: "schematic-tidy"
+author: "Hy"
+description: "Hide duplicate schematics and empty tags in the schematics dialog. Display only, never deletes files."
+version: 1.0
+minGameVersion: 160
+hidden: true
