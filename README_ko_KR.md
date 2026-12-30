@@ -2,7 +2,7 @@
 
 ```markdown
 [English](README.md) | [简体中文](README_zh_CN.md) | [繁體中文](README_zh_TW.md) | [Deutsch](README_de_DE.md) | [Español](README_es_ES.md) | [Français](README_fr_FR.md) | [日本語](README_ja_JP.md) | [**한국어**](README_ko_KR.md) | [Русский](README_ru_RU.md)
-
+```
 # Schematic Tidy
 
 가벼운 클라이언트 전용 Mindustry 모드: 중복 스키매틱을 숨기고, 스키매틱이 없는 태그를 숨깁니다. 표시만 변경하며 파일을 수정하거나 삭제하지 않습니다.
